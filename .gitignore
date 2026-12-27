@@ -1,0 +1,29 @@
+# 环境变量与本地密钥
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.venv/
+venv/
+env/
+*.egg-info/
+.pytest_cache/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# 运行产物
+logs/
+*.log
+dump.rdb
+
+# 操作系统
+.DS_Store
+Thumbs.db
