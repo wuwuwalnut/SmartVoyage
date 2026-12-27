@@ -129,7 +129,7 @@ SmartVoyage/
 ### 2. 获取代码并安装依赖
 
 ```powershell
-git clone <your-repo-url> SmartVoyage
+git clone https://github.com/wuwuwalnut/SmartVoyage.git SmartVoyage
 cd SmartVoyage
 
 python -m venv .venv
