@@ -61,7 +61,7 @@
 │  │  └────────────────────────┬───────────────────────────────────────┘ │   │
 │  │                           │ 选择工具 & 参数                          │   │
 │  │  ┌────────────────────────▼───────────────────────────────────────┐ │   │
-│  │  │  to_langchain_tool(MCP_URL)                                     │ │   │
+│  │  │  load_mcp_tools(MCP_URL)                                        │ │   │
 │  │  │  MCP Server → LangChain Tools 桥接                              │ │   │
 │  │  └───────────────────────────────────────────────────────────────┘ │   │
 │  └───────────────────────────────────────────────────────────────────┘   │
@@ -102,7 +102,6 @@
 # ==================== 导入依赖 ====================
 import asyncio  # 异步 IO 库
 
-from python_a2a import MCPClient, to_langchain_tool
 from python_a2a import A2AServer, run_server, AgentCard, AgentSkill, TaskStatus, TaskState
 # A2AServer: A2A 服务器基类
 # run_server: 启动服务器的函数
@@ -113,7 +112,6 @@ from python_a2a import A2AServer, run_server, AgentCard, AgentSkill, TaskStatus,
 
 from langchain_openai import ChatOpenAI  # LangChain 的大模型接口
 from langchain_core.prompts import ChatPromptTemplate  # 提示模板
-from langchain_mcp_adapters.tools import load_mcp_tools  # 从 MCP 会话加载工具
 from langchain.agents import create_tool_calling_agent, AgentExecutor
 # create_tool_calling_agent: 创建基于工具调用的 Agent
 # AgentExecutor: Agent 执行器，负责运行 Agent 循环
@@ -123,6 +121,7 @@ import pytz  # 时区库
 
 from config import Config  # 项目配置
 from create_logger import logger  # 日志模块
+from utils.mcp_tools import load_mcp_tools  # 按 MCP 参数 Schema 加载 LangChain 工具
 
 conf = Config()  # 全局配置实例
 
@@ -163,7 +162,7 @@ async def query_trip(conversation: str) -> dict:
             - {"status": "error", "message": "错误信息"}
     """
     try:
-        tools = to_langchain_tool(MCP_URL)
+        tools = load_mcp_tools(MCP_URL)
         # 定义 Agent 的系统 Prompt
         prompt = ChatPromptTemplate.from_messages([
             ("system", """你是一个行程管家助手，能够调用工具来完成租车查询/预定、旅游团查询/报名、保险查询/购买。

@@ -206,14 +206,14 @@ class SmartVoyagePrompts:
 - step: 步骤序号（从1开始）
 - action: 具体动作（如"调用WeatherQueryAssistant查询北京天气"）
 - intent: 对应的意图（如weather/flight/train/concert/order/attraction）
-- depends_on: 依赖的前置步骤序号（无依赖则为0）
+- depends_on: 依赖的前置步骤序号；无依赖填 0，依赖多个步骤时用数组表示，如 [1, 2]
 
 对话历史：{conversation_history}
 当前用户查询：{query}
 识别到的意图：{intents}
 用户查询改写：{user_queries}
 
-输出严格为JSON，不要添加额外文本：{{"need_plan": true, "reason": "原因", "steps": [{{"step": 1, "action": "...", "intent": "...", "depends_on": 0}}, ...]}}
+输出严格为JSON，不要添加额外文本：{{"need_plan": true, "reason": "原因", "steps": [{{"step": 1, "action": "...", "intent": "...", "depends_on": 0}}, {{"step": 3, "action": "...", "intent": "...", "depends_on": [1, 2]}}]}}
 """)
 
     # ==================== ReAct 推理 ====================

@@ -107,7 +107,7 @@ SmartVoyage/
 │   └── init_tour_group_rag.py    # 初始化旅游团 Milvus 向量集合
 ├── static/index.html             # 聊天网页
 ├── tests/                        # MCP / A2A 测试脚本
-├── utils/                        # 日期序列化、天气爬虫等
+├── utils/                        # 日期序列化、天气爬虫、MCP 工具适配等
 ├── requirements.txt
 ├── .env.example
 └── LICENSE
@@ -423,7 +423,7 @@ python test.py
 
 ### 本地测试结果（2026-12-29）
 
-测试环境：Windows 本地开发环境；通过 `python start_all.py` 启动 3 个 MCP、3 个 A2A 和 1 个 FastAPI 服务；MySQL、Milvus 使用本地演示数据；模型通过 `.env` 配置的 OpenAI 兼容接口调用。
+测试环境：Windows 本地开发环境；通过 `python start_all.py` 启动 3 个 MCP、3 个 A2A 和 1 个 FastAPI 服务；MySQL、Milvus 使用本地演示数据；天气查询使用和风天气 API（`WEATHER_SOURCE=api`）；模型通过 `.env` 配置的 OpenAI 兼容接口调用。
 
 | 指标 | 结果 |
 |---|---|
@@ -453,6 +453,8 @@ python test.py
 
 检查 `QWEATHER_API_KEY`、`QWEATHER_API_HOST` 是否正确；如果使用本地数据，将 `WEATHER_SOURCE` 改为 `database`，并确认 `weather_data` 表中有对应城市和日期。
 
+> 仓库自带的 `weather_data` 演示数据只有成都及周边的 5 个城市（成都、都江堰、乐山、德阳、绵阳）。查询北京、上海等城市时，需要设置 `WEATHER_SOURCE=api`，或者自行补充 `weather_data`。
+
 **端口被占用**
 
 默认使用 `8001`、`8002`、`8003`、`5005`、`5006`、`5007`、`8080`。结束占用端口的旧进程后重新启动，或修改对应脚本端口。
@@ -479,7 +481,7 @@ python test.py
 
 1. **存在多段串行 LLM 调用。** 单意图通常要经过主 Agent 意图识别、子 Agent 选择工具、子 Agent 生成结果、主 Agent 再总结；子 Agent 已经生成自然语言后，主 Agent 还会调用 summarize prompt 再总结一次。多意图会按意图重复这些步骤。
 2. **简单多意图分支逐个执行。** 主流程的简单分支按 `for intent` 顺序调用子 Agent；只有复杂计划里按依赖分组时才会使用 `asyncio.gather`，因此独立的天气、票务等查询没有充分利用并发。
-3. **子 Agent 的工具加载尚未复用。** 子 Agent 每次请求会通过 `to_langchain_tool(MCP_URL)` 获取 MCP 工具并构建 AgentExecutor，存在重复初始化开销。
+3. **子 Agent 的工具加载尚未复用。** 子 Agent 每次请求会重新从 MCP 的 `/tools` 接口加载工具并构建 AgentExecutor，存在重复初始化开销。
 4. **模型未按阶段分层。** 主 Agent 和子 Agent 默认使用同一个较大模型，意图识别、规划和工具选择也走同一模型；实际耗时会受模型服务延迟影响。
 5. **链路包含外部调用。** A2A / MCP 的 HTTP 往返、外部天气 API、旅游团 Embedding、上下文长度和输出长度都会叠加到端到端耗时。
 

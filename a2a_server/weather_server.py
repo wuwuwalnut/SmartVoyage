@@ -49,11 +49,9 @@ from python_a2a import A2AServer, run_server, AgentCard, AgentSkill, TaskStatus,
 # AgentSkill: 代理技能，描述本代理能做什么
 # TaskStatus: 任务状态，标记任务是完成、失败还是需要输入
 # TaskState: 任务状态枚举（COMPLETED / FAILED / INPUT_REQUIRED）
-# to_langchain_tool: 从 MCP 服务器 URL 加载工具为 LangChain 工具
 
 from langchain_openai import ChatOpenAI  # LangChain 的大模型接口
 from langchain_core.prompts import ChatPromptTemplate  # LangChain 的提示模板
-from python_a2a import to_langchain_tool  # 从 MCP URL 加载工具
 from langchain.agents import create_tool_calling_agent, AgentExecutor
 # create_tool_calling_agent: 创建基于工具调用的 Agent
 # AgentExecutor: Agent 执行器，负责运行 Agent 循环
@@ -63,6 +61,7 @@ from datetime import datetime  # 时间处理，用于获取当前日期
 import pytz  # 时区库，用于转换到 Asia/Shanghai 时区
 
 from create_logger import logger  # 日志模块
+from utils.mcp_tools import load_mcp_tools  # 按 MCP 参数 Schema 加载 LangChain 工具
 
 
 conf = Config()
@@ -133,9 +132,9 @@ async def query_weather(conversation: str) -> dict:
     """
     try:
         # 从 MCP Server 加载所有可用工具
-        # to_langchain_tool 会自动将 MCP Server 提供的工具转换为 LangChain 工具对象
+        # load_mcp_tools 会按 MCP Server 返回的参数 Schema 转换为 LangChain 工具对象
         # 当前只有一个工具：query_weather(city, start_date, end_date)
-        tools = to_langchain_tool(MCP_URL)
+        tools = load_mcp_tools(MCP_URL)
 
         # 定义 Agent 的系统 Prompt
         # 这个 Prompt 告诉 LLM：你是谁、你能做什么、如何提取参数、输出格式要求
@@ -157,7 +156,6 @@ async def query_weather(conversation: str) -> dict:
         # 创建基于工具调用的 Agent
         # create_tool_calling_agent 会创建一个能自主选择和使用工具的 Agent
         # LLM 以结构化格式（函数调用）来使用工具，而不是用自然语言描述
-        # TODO 这里有BUG
         agent = create_tool_calling_agent(llm, tools, prompt)
 
         # 创建 Agent 执行器

@@ -580,7 +580,7 @@ class ChatService:
             if agent_name == "WeatherQueryAssistant":
                 chain = SmartVoyagePrompts.summarize_weather_prompt() | self.llm
                 return chain.invoke({"query": query_str, "raw_response": agent_result}).content.strip()
-            elif agent_name == "TicketQueryAssistant":
+            elif agent_name in ("TicketQueryAssistant", "TicketAssistant"):
                 chain = SmartVoyagePrompts.summarize_ticket_prompt() | self.llm
                 return chain.invoke({"query": query_str, "raw_response": agent_result}).content.strip()
             elif agent_name == "TripAssistant":
@@ -593,6 +593,119 @@ class ChatService:
         # ========== 情况3：未识别的意图 ===========
         else:
             return "暂不支持此意图。"
+
+    @staticmethod
+    def _normalize_depends_on(value) -> list:
+        """把 LLM 可能返回的 depends_on（0 / 1 / [1,2] / "1,2"）统一成步骤序号列表。"""
+        if value is None or isinstance(value, bool):
+            return []
+        if isinstance(value, (int, float)):
+            number = int(value)
+            return [number] if number > 0 else []
+        if isinstance(value, str):
+            text = value.strip()
+            if not text or text.lower() in {"0", "none", "null", "[]"}:
+                return []
+            text = text.strip("[]()")
+            deps = []
+            for token in re.split(r"[,，、\s]+", text):
+                try:
+                    number = int(token)
+                except (TypeError, ValueError):
+                    continue
+                if number > 0 and number not in deps:
+                    deps.append(number)
+            return deps
+        if isinstance(value, dict):
+            return ChatService._normalize_depends_on(value.get("step", value.get("depends_on")))
+        if isinstance(value, (list, tuple, set)):
+            deps = []
+            for item in value:
+                for number in ChatService._normalize_depends_on(item):
+                    if number not in deps:
+                        deps.append(number)
+            return deps
+        return []
+
+    def _prepare_plan_steps(self, steps: list) -> list:
+        """为规划步骤补全步骤号并生成可比较的依赖集合。"""
+        prepared = []
+        used_numbers = set()
+        for index, raw_step in enumerate(steps or [], start=1):
+            if not isinstance(raw_step, dict):
+                continue
+            step = dict(raw_step)
+            try:
+                step_num = int(step.get("step", index))
+            except (TypeError, ValueError):
+                step_num = index
+            if step_num in used_numbers:
+                new_num = index
+                while new_num in used_numbers:
+                    new_num += 1
+                step_num = new_num
+            step["step"] = step_num
+            step["_deps"] = set(self._normalize_depends_on(step.get("depends_on", 0)))
+            step["_deps"].discard(step_num)  # 防止自依赖
+            used_numbers.add(step_num)
+            prepared.append(step)
+
+        valid_numbers = {step["step"] for step in prepared}
+        for step in prepared:
+            # 忽略指向不存在步骤的依赖
+            step["_deps"] &= valid_numbers
+        return prepared
+
+    async def _execute_plan_steps(self, steps: list, user_queries: dict) -> list:
+        """
+        按依赖关系执行规划步骤：
+        依赖已完成的步骤可以并行执行，其余步骤等待其依赖完成。
+        """
+        prepared = self._prepare_plan_steps(steps)
+        pending = {step["step"]: step for step in prepared}
+        completed = set()
+        result_map = {}
+
+        while pending:
+            ready = [
+                step for step in prepared
+                if step["step"] in pending and step["_deps"] <= completed
+            ]
+            if not ready:
+                # 循环依赖等异常计划：按原始顺序强制放行一个步骤，避免死锁
+                forced = next(step for step in prepared if step["step"] in pending)
+                logger.warning(f"计划存在循环依赖，强制执行步骤 {forced['step']}")
+                ready = [dict(forced, _deps=set())]
+                pending[forced["step"]] = ready[0]
+
+            if len(ready) > 1:
+                logger.info(f"并行执行 {len(ready)} 个就绪步骤: {[s['step'] for s in ready]}")
+                results = await asyncio.gather(
+                    *(self.execute_step(step, user_queries) for step in ready),
+                    return_exceptions=True,
+                )
+            else:
+                results = [await self.execute_step(ready[0], user_queries)]
+
+            for step, result in zip(ready, results):
+                step_num = step.get("step", 0)
+                step_desc = step.get("description", step.get("action", ""))
+                if isinstance(result, Exception):
+                    result = f"执行失败：{result}"
+                result_map[step_num] = {
+                    "step": step_num,
+                    "description": step_desc,
+                    "result": result,
+                }
+                pending.pop(step_num, None)
+                completed.add(step_num)
+                logger.info(f"ReAct 步骤 {step_num} 结果: {str(result)[:100]}...")
+
+        return [
+            result_map[step["step"]]
+            for step in sorted(prepared, key=lambda item: item["step"])
+            if step["step"] in result_map
+        ]
 
     async def execute_step(self, step: dict, user_queries: dict) -> str:
         """
@@ -640,40 +753,8 @@ class ChatService:
         返回值：
             str: 综合所有步骤结果的最终回复
         """
-        observations = []     # 存储每个步骤的执行结果（Observation）
-        step_results = []     # 存储每个步骤的详细结果（步骤号、描述、结果）
-
-        # 按依赖关系分组：depends_on 值相同的步骤可以并行
-        from collections import OrderedDict
-        dep_groups = OrderedDict()
-        for step in steps:
-            dep = step.get("depends_on", 0)
-            dep_groups.setdefault(dep, []).append(step)
-
-        # 逐组执行，组内并行
-        for dep_key, group_steps in dep_groups.items():
-            # 组内步骤并行执行 Action
-            if len(group_steps) > 1:
-                logger.info(f"并行执行 {len(group_steps)} 个无依赖步骤")
-                tasks = [self.execute_step(s, user_queries) for s in group_steps]
-                results = await asyncio.gather(*tasks, return_exceptions=True)
-                for step, result in zip(group_steps, results):
-                    step_num = step.get("step", 0)
-                    step_desc = step.get("description", step.get("action", ""))
-                    if isinstance(result, Exception):
-                        result = f"执行失败：{result}"
-                    observations.append(result)
-                    step_results.append({"step": step_num, "description": step_desc, "result": result})
-                    logger.info(f"ReAct 步骤 {step_num} 结果: {result[:100]}...")
-            else:
-                # 单步骤，直接执行
-                step = group_steps[0]
-                step_num = step.get("step", 0)
-                step_desc = step.get("description", step.get("action", ""))
-                result = await self.execute_step(step, user_queries)
-                observations.append(result)
-                step_results.append({"step": step_num, "description": step_desc, "result": result})
-                logger.info(f"ReAct 步骤 {step_num} 结果: {result[:100]}...")
+        # 按依赖关系执行：同一批就绪步骤并行，后续步骤等待依赖完成
+        step_results = await self._execute_plan_steps(steps, user_queries)
 
         # ========== 所有步骤完成后的最终汇总 ==========
         if len(step_results) > 1:
@@ -686,7 +767,7 @@ class ChatService:
             }).content.strip()
         else:
             # 只有一个步骤：直接使用该步骤的结果
-            final_response = observations[0] if observations else "暂无结果"
+            final_response = step_results[0]["result"] if step_results else "暂无结果"
 
         return final_response
 
@@ -991,36 +1072,7 @@ class ChatService:
         优化：与 react_loop 一致，省略 Thought LLM 调用，减少每步 1 次 LLM 请求。
         调用方需要自行收集 yield 的片段拼接为完整回复。
         """
-        observations = []
-        step_results = []
-
-        from collections import OrderedDict
-        dep_groups = OrderedDict()
-        for step in steps:
-            dep = step.get("depends_on", 0)
-            dep_groups.setdefault(dep, []).append(step)
-
-        for dep_key, group_steps in dep_groups.items():
-            if len(group_steps) > 1:
-                logger.info(f"并行执行 {len(group_steps)} 个无依赖步骤")
-                tasks = [self.execute_step(s, user_queries) for s in group_steps]
-                results = await asyncio.gather(*tasks, return_exceptions=True)
-                for step, result in zip(group_steps, results):
-                    step_num = step.get("step", 0)
-                    step_desc = step.get("description", step.get("action", ""))
-                    if isinstance(result, Exception):
-                        result = f"执行失败：{result}"
-                    observations.append(result)
-                    step_results.append({"step": step_num, "description": step_desc, "result": result})
-                    logger.info(f"ReAct 步骤 {step_num} 结果: {result[:100]}...")
-            else:
-                step = group_steps[0]
-                step_num = step.get("step", 0)
-                step_desc = step.get("description", step.get("action", ""))
-                result = await self.execute_step(step, user_queries)
-                observations.append(result)
-                step_results.append({"step": step_num, "description": step_desc, "result": result})
-                logger.info(f"ReAct 步骤 {step_num} 结果: {result[:100]}...")
+        step_results = await self._execute_plan_steps(steps, user_queries)
 
         if len(step_results) > 1:
             summary_chain = SmartVoyagePrompts.react_summary_prompt() | self.llm
@@ -1031,4 +1083,4 @@ class ChatService:
             }):
                 yield chunk.content if hasattr(chunk, 'content') else str(chunk)
         else:
-            yield observations[0] if observations else "暂无结果"
+            yield step_results[0]["result"] if step_results else "暂无结果"

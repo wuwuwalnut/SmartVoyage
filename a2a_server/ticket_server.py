@@ -74,7 +74,7 @@
 #  │  5.1 提取用户查询: query = task.message["content"]                │
 #  │        │                                                        │
 #  │        ▼                                                        │
-#  │  5.2 获取 MCP 工具集: tools = to_langchain_tool(MCP_URL:8001)    │
+#  │  5.2 获取 MCP 工具集: tools = load_mcp_tools(MCP_URL:8001)       │
 #  │        │                                                        │
 #  │        ▼                                                        │
 #  │  5.3 构建 Prompt: ChatPromptTemplate                              │
@@ -119,9 +119,7 @@ import asyncio  # 异步IO库
 # from mcp import ClientSession  # MCP 客户端会话
 # from mcp.client.streamable_http import streamablehttp_client  # MCP HTTP 流式客户端
 
-from python_a2a import MCPClient, MCPTools
 from python_a2a import A2AServer, run_server, AgentCard, AgentSkill, TaskStatus, TaskState
-from python_a2a import to_langchain_tool
 # A2AServer: A2A 服务器基类
 # run_server: 启动服务器的函数
 # AgentCard: 代理卡片
@@ -141,6 +139,7 @@ import pytz  # 时区库
 
 from config import Config  # 项目配置
 from create_logger import logger  # 日志模块
+from utils.mcp_tools import load_mcp_tools  # 按 MCP 参数 Schema 加载 LangChain 工具
 
 # 1. 初始化大模型
 
@@ -221,7 +220,7 @@ class TicketServer(A2AServer):
         # 5.1 从task里面获取message
         query = (task.message or {}).get("content", {})
         # 5.2 获取MCP Server所有的工具集（tools）
-        tools = to_langchain_tool(MCP_URL)
+        tools = load_mcp_tools(MCP_URL)
         # 5.3 构建提示词模板(prompt)
         prompt = ChatPromptTemplate.from_messages([
             ("system",
